@@ -6,8 +6,8 @@ Guidance for Claude Code in this repository. README.md has the full background, 
 
 - EECE 5554 final project (Northeastern), team of 4, equal speaking time. Presentation Dec 2; final slides + all code + optional 2–3 page report due on Canvas Dec 12, 10 PM.
 - Goal: analyze DROID-SLAM, run it on the developer's data, run it on NU data (NUFR-M3F, ISEC 4th floor), compare with the developers' claims.
-- Done: TUM-RGBD reproduction (avg ATE 0.029 m vs. 0.038 m in the paper); mono and stereo NU runs; stereo loop drift 0.08 m (0.12 %) vs. mono 2.73 m (4.14 %); stereo-measured path 65.80 m vs. ~66 m stated by the dataset; consistency-filtered point clouds; TSDF meshes (mono 268,274 triangles; stereo 348,791 triangles in meters, 180,700 with `--max_depth 8`).
-- Open: lidar-map comparison, dataset-paper benchmark comparison, repeated TUM runs, camera-tilt check, stretch goals.
+- Done: TUM-RGBD reproduction (avg ATE 0.029 m vs. 0.038 m in the paper); EuRoC Machine Hall reproduction (mono avg 0.027 m = paper; stereo avg 0.036 m vs. 0.030 m, entirely due to MH04 stereo 0.093 m vs. 0.048 m, identical over 3 runs); mono and stereo NU runs; stereo loop drift 0.08 m (0.12 %) vs. mono 2.73 m (4.14 %); stereo-measured path 65.80 m vs. ~66 m stated by the dataset; consistency-filtered point clouds; TSDF meshes (mono 268,274 triangles; stereo 348,791 triangles in meters, 180,700 with `--max_depth 8`).
+- Open: explain the NU mesh holes from the `diagnose_depth.py` outputs, EuRoC MH04 stereo gap, lidar-map comparison, dataset-paper benchmark comparison, camera-tilt check, stretch goals.
 
 ## Repository layout
 
@@ -15,13 +15,13 @@ Guidance for Claude Code in this repository. README.md has the full background, 
 - `nufr_m3f/` — raw bags (~43 GB, untracked) and `cams_calib.yaml` (tracked).
 - `data/isec_4th_floor_cam2/` — mono frames, `calib.txt`, `timestamps.txt`. Untracked.
 - `data/isec_4th_floor_stereo_c1c3/` — rectified `left/`, `right/`, `calib.txt` (rectified, no distortion), `timestamps.txt`, `stereo.json` (baseline, rectification matrices), `stereo_check.png`. Untracked.
-- `DROID-SLAM/` — official repo, cloned separately, untracked. Third-party code.
-- `results/` — trajectories, `.pth` reconstructions, `.ply` clouds and meshes, plots, logs, videos. Untracked.
+- `DROID-SLAM/` — official repo, cloned separately, untracked. Third-party code. EuRoC Machine Hall sequences live in `DROID-SLAM/datasets/EuRoC/<seq>/mav0/` (ASL format); ground truth in `DROID-SLAM/data/euroc_groundtruth/`.
+- `results/` — trajectories, `.pth` reconstructions, `.ply` clouds and meshes, plots, logs, videos. Untracked. EuRoC logs in `results/euroc/`; depth diagnoses in `results/diag_*/`.
 
 ## Environments
 
 - `nufr`: data processing (rosbags, OpenCV, numpy, pyyaml). No GPU. Used by `inspect_bag.py`, `check_image.py`, `extract_frames.py`, `extract_stereo.py`.
-- `droid`: DROID-SLAM (PyTorch 2.7.1 + cu128, CUDA 12.8 via conda activation hooks) plus open3d. Used by `DROID-SLAM/*.py`, `run_droid_stereo.py`, `inspect_reconstruction.py`, `plot_trajectory.py`, `export_pointcloud.py`, `scripts/debug/tsdf_sanity.py`. `loop_drift.py` only needs numpy and matplotlib.
+- `droid`: DROID-SLAM (PyTorch 2.7.1 + cu128, CUDA 12.8 via conda activation hooks) plus open3d. Used by `DROID-SLAM/*.py`, `run_droid_stereo.py`, `inspect_reconstruction.py`, `plot_trajectory.py`, `export_pointcloud.py`, `diagnose_depth.py` (also uses OpenCV, available in `droid`), `mesh_support.py`, `scripts/debug/tsdf_sanity.py`. `loop_drift.py` only needs numpy and matplotlib.
 - Never install anything that changes torch or CUDA in `droid`. After installing a package there, check `python -c "import torch; print(torch.__version__)"` still prints `2.7.1+cu128`.
 - DROID-SLAM only runs on the RTX 4090 machine. Elsewhere, work from existing files in `results/`.
 
@@ -44,6 +44,15 @@ python scripts/loop_drift.py --traj results/nu_c1c3_mono.txt results/nu_c1c3_ste
 # Point cloud + TSDF mesh (droid); stereo needs --scale baseline/0.1
 python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3.2838 --max_depth 8 --out_prefix results/nu_c1c3_stereo_tsdf_cap8m --tsdf --view
 
+# Why pixels are dropped (droid); "kept" must match the exporter (56.8 % mono, 63.3 % stereo, 65.7 % EuRoC MH01)
+python scripts/diagnose_depth.py --recon results/nu_c1c3_stereo.pth --scale 3.2838 --out_dir results/diag_nu_stereo
+
+# Which parts of a Poisson mesh are backed by data (droid)
+python scripts/mesh_support.py --mesh results/nu_c1c3_stereo_dense_poisson_mesh.ply --cloud results/nu_c1c3_stereo_dense_poisson_cloud.ply --near 0.05 --far 0.15 --view
+
+# EuRoC mono/stereo evaluation (droid, inside DROID-SLAM/); full loop over MH01-05 in README section 4
+python evaluation_scripts/test_euroc.py --datapath=datasets/EuRoC/MH_04_difficult --gt=data/euroc_groundtruth/MH_04_difficult.txt --weights=droid.pth --disable_vis --stereo
+
 # TUM reproduction (droid, inside DROID-SLAM/)
 ./tools/evaluate_tum.sh 2>&1 | tee ../results/tum_eval.txt
 ```
@@ -63,8 +72,11 @@ python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3
 - Camera axes x right, y down, z forward; top-down plots use x vs. z. World frame = first keyframe.
 - Monocular scale is arbitrary: use Sim(3) alignment or scale-free metrics.
 - Open3D 0.20: the legacy `ScalableTSDFVolume` returns empty results for voxel ≤ ~0.05 (reproduce with `scripts/debug/tsdf_sanity.py`). Use `o3d.t.geometry.VoxelBlockGrid`, and allocate blocks from back-projected valid points (filtered depth maps are sparse).
+- `VoxelBlockGrid.compute_unique_block_coordinates(pcd, trunc)` reserves only 8 blocks per point (2 per axis). If 2 × `--tsdf_trunc` exceeds the block resolution, it overflows: wrong blocks, or "CUDA illegal memory access" on real data. `export_pointcloud.py` therefore picks the block resolution (8, 16, 32, ...) as the smallest power of two ≥ 2 × `--tsdf_trunc` and scales the initial block count down to keep memory constant. Keep this logic if you touch the TSDF code.
 - `export_pointcloud.py`: `--max_depth` is an absolute cap in output units (meters after `--scale`); `--max_depth_factor` is relative to each keyframe's median depth. The parser uses `allow_abbrev=False`; keep it that way in all scripts, because a prefix like `--max_depth` once silently meant `--max_depth_factor`. Old `results/nu_c1c3_stereo_tsdf_8m_*` files were made under that bug (not capped at 8 m); the corrected outputs use the prefix `nu_c1c3_stereo_tsdf_cap8m`.
 - The exporter's per-frame `kept X %` progress line is one keyframe only; overall consistency = raw points in the `points:` line / (keyframes × H × W). Default settings: mono 56.8 %, stereo 63.3 %.
+- DROID-SLAM in the default synchronous mode is deterministic in practice: three EuRoC MH04 stereo runs gave 0.092650 / 0.092668 / 0.092628 m. Repeating runs does not produce a meaningful std; differences from the paper point to code and library versions.
+- `test_euroc.py` multiplies stereo trajectories by 1.10 (0.110 m / 0.1) and scores both modes with Sim(3) alignment (`correct_scale=True`), which hides stereo's metric-scale advantage. Use `correct_scale=False` to test stereo's metric accuracy.
 - Stereo depth error grows as Z²/(f·b); use `--max_depth 8` for clean meshes (stereo: 348,791 → 180,700 triangles). White walls stay empty because they are textureless; this is expected.
 
 ## Rules
@@ -89,7 +101,8 @@ python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3
 
 1. Compare the stereo TSDF mesh / trajectory with the dataset's lidar map (shape of the curved corridor, white-wall coverage).
 2. Compare our NU results with the DROID-SLAM benchmark in the NUFR-M3F paper.
-3. Repeat the TUM evaluation 2–3 times; report mean ± std.
+3. EuRoC MH04 stereo is ~2× worse than the paper (0.093 vs. 0.048 m) and worse than our mono (0.047 m). Unverified causes: independent auto-exposure of the two EuRoC cameras; code/default changes since the paper. (Repeated runs are no longer needed: they are deterministic.)
 4. Check the ~0.2 m vertical spread: fit a plane to the stereo trajectory and measure its tilt relative to the camera y-axis.
-5. Stereo keyframe 0 keeps 0.0 % of pixels after consistency filtering (mono keyframe 0: 27.7 %). Find out whether its raw depth is bad (initialization) or the filter rejects it (only forward neighbors exist). `export_pointcloud.py` prints frames skipped in TSDF fusion.
-6. Stretch: cam2 + cam3 (16.4 cm) vs. cam1 + cam3 (32.8 cm); `--stride 1`; ISEC 1st floor (~43 GB).
+5. Write up the `diagnose_depth.py` results in `results/diag_*` (NU mono/stereo, EuRoC MH01, plus `_dense`, `_kf2`, `_corridor`, `_dense_step3` variants): which hypothesis (textureless walls vs. no nearby surfaces / depth caps) explains the NU holes. Document how `nu_c1c3_stereo_dense.pth` (289 keyframes) and `nu_c1c3_stereo_kf2.pth` were produced; their run parameters are not recorded yet.
+6. Stereo keyframe 0 keeps 0.0 % of pixels after consistency filtering (mono keyframe 0: 27.7 %). Find out whether its raw depth is bad (initialization) or the filter rejects it (only forward neighbors exist). `export_pointcloud.py` prints frames skipped in TSDF fusion.
+7. Stretch: cam2 + cam3 (16.4 cm) vs. cam1 + cam3 (32.8 cm); `--stride 1`; ISEC 1st floor (~43 GB).

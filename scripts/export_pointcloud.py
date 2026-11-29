@@ -138,10 +138,19 @@ if args.tsdf:                                     # Fuse depth maps into a surfa
     import open3d.core as o3c                     # Tensor API of Open3D
     dev = o3c.Device("CUDA:0" if o3c.cuda.is_available() else "CPU:0")    # Fuse on the GPU when possible
     tsdf_voxel = args.tsdf_voxel if args.tsdf_voxel > 0 else voxel * 1.5  # TSDF voxel size in scene units
+    if args.tsdf_trunc <= 0:                      # A zero or negative band would touch no voxels
+        raise SystemExit("--tsdf_trunc must be positive")    # Clear message instead of an Open3D error
+    # compute_unique_block_coordinates(pcd) reserves only 8 blocks per point (2 per axis). The band around a point is
+    # 2 * tsdf_trunc voxels wide, so it spans 3 blocks per axis once that exceeds the block size, overflowing the
+    # buffer (wrong blocks on CPU/GPU, "illegal memory access" on real data). Pick a block at least that wide.
+    block_res = 8                                 # Default block of 8^3 voxels
+    while block_res < 2 * args.tsdf_trunc:        # Grow until the band fits in 2 blocks per axis
+        block_res *= 2                            # Powers of two: 8, 16, 32, ...
+    n_blocks = max(1000, int(args.tsdf_blocks * (8 / block_res) ** 3))    # Larger blocks: allocate fewer, same memory
     vbg = o3d.t.geometry.VoxelBlockGrid(          # Sparse voxel-block hash grid storing TSDF, weight, color
         attr_names=("tsdf", "weight", "color"), attr_dtypes=(o3c.float32, o3c.float32, o3c.float32),
-        attr_channels=((1), (1), (3)), voxel_size=tsdf_voxel, block_resolution=8,    # 8^3 voxels per block
-        block_count=args.tsdf_blocks, device=dev)  # Initial hash-map capacity (grows if needed)
+        attr_channels=((1), (1), (3)), voxel_size=tsdf_voxel, block_resolution=block_res,    # block_res^3 voxels per block
+        block_count=n_blocks, device=dev)         # Initial hash-map capacity (grows if needed)
     typical = float(np.median(med[np.isfinite(med)]))    # Typical scene depth across keyframes
     z_max = args.tsdf_max_depth if args.tsdf_max_depth > 0 else 3.0 * typical    # Far depths are noisy and blow up TSDF memory
     skipped = []                                  # Keyframes with no usable depth
@@ -170,7 +179,7 @@ if args.tsdf:                                     # Fuse depth maps into a surfa
     if skipped:                                   # Tell the user which frames contributed nothing
         print(f"tsdf: skipped {len(skipped)} keyframes with no valid depth: {skipped}")    # Indices into the keyframe list
     tmesh = vbg.extract_triangle_mesh(weight_threshold=args.tsdf_min_weight).to_legacy()    # Marching cubes on well-observed voxels
-    print(f"tsdf: voxel {tsdf_voxel:.4f}, z_max {z_max:.3f}, min weight {args.tsdf_min_weight}")    # Report the settings
+    print(f"tsdf: voxel {tsdf_voxel:.4f}, block {block_res}^3, trunc {args.tsdf_trunc} voxels, z_max {z_max:.3f}, min weight {args.tsdf_min_weight}")    # Report the settings
     if len(tmesh.triangles) == 0:                 # Fusion produced nothing
         print("warning: TSDF mesh is empty")      # Keep whatever is already in geoms
     else:                                         # Fusion succeeded
