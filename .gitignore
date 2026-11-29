@@ -3,3 +3,5 @@ data/
 results/
 DROID-SLAM/
 *.png
+__pycache__/
+*.pyc
