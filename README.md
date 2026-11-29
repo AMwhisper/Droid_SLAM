@@ -221,7 +221,7 @@ python scripts/loop_drift.py --traj results/nu_c1c3_mono.txt results/nu_c1c3_ste
 
 ```bash
 python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3.2838 --max_depth 8 \
-       --out_prefix results/nu_c1c3_stereo_tsdf_8m --tsdf --view     # Stereo TSDF mesh in meters
+       --out_prefix results/nu_c1c3_stereo_tsdf_cap8m --tsdf --view  # Stereo TSDF mesh in meters, depth capped at 8 m
 python scripts/export_pointcloud.py --recon results/isec_4th_floor_cam2.pth \
        --out_prefix results/isec_4th_floor_cam2 --tsdf --view        # Mono TSDF mesh (arbitrary scale)
 ```
@@ -264,7 +264,7 @@ python scripts/export_pointcloud.py --recon results/isec_4th_floor_cam2.pth \
 19. **DROID-SLAM's stereo baseline is hard-coded to 0.1** (`src/droid_kernels.cu`, `tij[0] = -0.1`; the EuRoC script multiplies trajectories by 1.10 = 0.110 m / 0.1). Rectify first, then rescale the trajectory by `baseline / 0.1`.
 20. **The left camera must be physically on the left.** Camera indices increase from left to right, so use `--left 1 --right 3`. `extract_stereo.py` asserts a positive baseline.
 21. **Pair stereo frames by timestamp, not index.** Per-bag message counts differ by one. cam1 and cam3 turned out to be hardware-synchronized (0 ms offset across all 2620 pairs).
-22. **OpenCV 5's `stereoRectify` needs the translation as a 3×1 column,** not a 1-D array.
+22. **Pass the translation to `cv2.stereoRectify` as a 3×1 column.** Some OpenCV versions (e.g. 5.0) reject a 1-D array; `extract_stereo.py` reshapes it to be safe.
 23. **Saved depth is all zeros unless upsampling is on.** `disps_up` is only filled with `--upsample`; `run_droid_stereo.py` enables it automatically when `--reconstruction_path` is given.
 24. **`.pth` files are in DROID-SLAM's internal units** and store intrinsics at 1/8 resolution. Pass `--scale` to the exporter for meters; it detects the intrinsics scale automatically.
 
@@ -273,7 +273,7 @@ python scripts/export_pointcloud.py --recon results/isec_4th_floor_cam2.pth \
 25. **Open3D 0.20's legacy `ScalableTSDFVolume` returns nothing for small voxels.** A synthetic slanted plane gave 0 points at voxel ≤ 0.05 and ~160 points at 0.1. Monocular DROID-SLAM's tiny scale (typical depth ~1.4) gives an automatic voxel of 0.014, so fusion was always empty, and stereo's 0.047 m was just below the threshold too. Fixed by switching to the tensor API `o3d.t.geometry.VoxelBlockGrid` (GPU if available). Reproduce with `python scripts/debug/tsdf_sanity.py`.
 26. **`VoxelBlockGrid` allocates blocks from a subsampled depth image.** After consistency filtering the depth is sparse, the samples can all hit zeros ("No block is touched"), and blocks get under-allocated (mono: 9,016 → 20,742 blocks after the fix). Allocate blocks from back-projected valid points instead.
 27. **Far-range streaks:** stereo depth error grows as Z². Cap depth with `--max_depth` (meters).
-28. **argparse prefix matching silently changed a parameter.** Before `--max_depth` existed, `--max_depth 8` was accepted as an abbreviation of `--max_depth_factor 8` (8× median depth, looser than the default 3×), so the old `results/nu_c1c3_stereo_tsdf_8m_*` files were not depth-capped at 8 m. The exporter now sets `allow_abbrev=False`; regenerate those files under a new prefix.
+28. **argparse prefix matching silently changed a parameter.** Before `--max_depth` existed, `--max_depth 8` was accepted as an abbreviation of `--max_depth_factor 8` (8× median depth, looser than the default 3×), so the old `results/nu_c1c3_stereo_tsdf_8m_*` files were not depth-capped at 8 m. The exporter now sets `allow_abbrev=False`; regenerate them with the section 6 command, which writes to the new prefix `results/nu_c1c3_stereo_tsdf_cap8m` and leaves the old files untouched.
 29. **White walls stay empty.** Textureless surfaces give unreliable depth that is filtered out; stereo does not fix it. Expected behavior, not a bug.
 
 ### Workflow

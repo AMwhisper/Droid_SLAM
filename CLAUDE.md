@@ -42,7 +42,7 @@ python scripts/run_droid_stereo.py --data_dir data/isec_4th_floor_stereo_c1c3 --
 python scripts/loop_drift.py --traj results/nu_c1c3_mono.txt results/nu_c1c3_stereo.txt --labels mono stereo --metric no yes --out results/nu_c1c3_mono_vs_stereo.png
 
 # Point cloud + TSDF mesh (droid); stereo needs --scale baseline/0.1
-python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3.2838 --max_depth 8 --out_prefix results/nu_c1c3_stereo_tsdf_8m --tsdf --view
+python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3.2838 --max_depth 8 --out_prefix results/nu_c1c3_stereo_tsdf_cap8m --tsdf --view
 
 # TUM reproduction (droid, inside DROID-SLAM/)
 ./tools/evaluate_tum.sh 2>&1 | tee ../results/tum_eval.txt
@@ -63,7 +63,7 @@ python scripts/export_pointcloud.py --recon results/nu_c1c3_stereo.pth --scale 3
 - Camera axes x right, y down, z forward; top-down plots use x vs. z. World frame = first keyframe.
 - Monocular scale is arbitrary: use Sim(3) alignment or scale-free metrics.
 - Open3D 0.20: the legacy `ScalableTSDFVolume` returns empty results for voxel ≤ ~0.05 (reproduce with `scripts/debug/tsdf_sanity.py`). Use `o3d.t.geometry.VoxelBlockGrid`, and allocate blocks from back-projected valid points (filtered depth maps are sparse).
-- `export_pointcloud.py`: `--max_depth` is an absolute cap in output units (meters after `--scale`); `--max_depth_factor` is relative to each keyframe's median depth. The parser uses `allow_abbrev=False`; keep it that way in all scripts, because a prefix like `--max_depth` once silently meant `--max_depth_factor`. Old `results/nu_c1c3_stereo_tsdf_8m_*` files were made under that bug.
+- `export_pointcloud.py`: `--max_depth` is an absolute cap in output units (meters after `--scale`); `--max_depth_factor` is relative to each keyframe's median depth. The parser uses `allow_abbrev=False`; keep it that way in all scripts, because a prefix like `--max_depth` once silently meant `--max_depth_factor`. Old `results/nu_c1c3_stereo_tsdf_8m_*` files were made under that bug (not capped at 8 m); the corrected outputs use the prefix `nu_c1c3_stereo_tsdf_cap8m`.
 - The exporter's per-frame `kept X %` progress line is one keyframe only; overall consistency = raw points in the `points:` line / (keyframes × H × W). Default settings: mono 56.8 %, stereo 63.3 %.
 - Stereo depth error grows as Z²/(f·b); use `--max_depth 8` for clean meshes (stereo: 348,791 → 180,700 triangles). White walls stay empty because they are textureless; this is expected.
 
