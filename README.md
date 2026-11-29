@@ -118,7 +118,7 @@ final_project/
 │   ├── check_image.py             # Encoding of one image topic + a sample frame
 │   ├── extract_frames.py          # One camera's frames + DROID-SLAM calib.txt
 │   ├── extract_stereo.py          # Timestamp-paired, rectified stereo pair + baseline (stereo.json)
-│   ├── run_droid_stereo.py        # DROID-SLAM stereo/mono runner; metric rescaling; optional .pth
+│   ├── run_droid_stereo.py        # DROID-SLAM stereo/mono runner; metric rescaling; optional .pth; <out>.args.json run record
 │   ├── inspect_reconstruction.py  # Contents of a DROID-SLAM .pth reconstruction
 │   ├── plot_trajectory.py         # Top-down plot + loop drift from a .pth (keyframes only)
 │   ├── loop_drift.py              # Loop drift table + overlaid top-down plot from TUM trajectories
@@ -287,6 +287,21 @@ python scripts/loop_drift.py --traj results/nu_c1c3_mono.txt results/nu_c1c3_ste
        --labels mono stereo --metric no yes --out results/nu_c1c3_mono_vs_stereo.png
 ```
 
+Keyframe-density variants used for the hole analysis (same rectified data; only the listed options differ from the defaults stride 2, `--filter_thresh 2.4`, `--keyframe_thresh 3.5`, `--buffer 512`):
+
+```bash
+python scripts/run_droid_stereo.py --data_dir data/isec_4th_floor_stereo_c1c3 \
+       --out results/nu_c1c3_stereo_kf2.txt --reconstruction_path results/nu_c1c3_stereo_kf2.pth \
+       --keyframe_thresh 2.0 --disable_vis                  # 161 keyframes (default run: 92)
+python scripts/run_droid_stereo.py --data_dir data/isec_4th_floor_stereo_c1c3 \
+       --out results/nu_c1c3_stereo_dense.txt --reconstruction_path results/nu_c1c3_stereo_dense.pth \
+       --stride 1 --filter_thresh 1.0 --keyframe_thresh 1.0 --buffer 1024 --disable_vis    # 289 keyframes
+```
+
+These three runs predate automatic run records, so their parameters were reconstructed and checked against the files: the script was last changed before all three runs (defaults unchanged); the keyframe counts are 92 / 161 / 289; and the stride is visible in the saved `tstamps` (dense has odd frame indices and a minimum gap of 1, the other two only even indices). `--keyframe_thresh`, `--filter_thresh`, and `--buffer` cannot be checked from the files (only `--buffer` ≥ 289 is certain).
+
+Every run now writes `<out>.args.json` next to the trajectory (e.g. `results/nu_c1c3_stereo_dense.args.json`) with all parameters, the command line, the keyframe count, the metric scale, and the git commit. Cite these files rather than shell history.
+
 ### 7. Point clouds and meshes (env: `droid`)
 
 ```bash
@@ -342,7 +357,7 @@ It uses the exporter's exact rules and defaults; the printed "kept" percentage m
 
 ### Interpreting results
 
-14. **`demo.py` uses `stride=3` by default;** reconstruction `tstamps` index the strided sequence.
+14. **`tstamps` mean different things per runner.** `demo.py` (default `stride=3`) stores indices into the strided sequence (original frame = `tstamp × stride`); `run_droid_stereo.py` yields `stride × t`, so its `tstamps` are already original frame indices (use `plot_trajectory.py --stride 1` on its `.pth` files).
 15. **Saved poses are world-to-camera** `[tx, ty, tz, qx, qy, qz, qw]`; camera center is `c = −Rᵀt`. `droid.terminate()` returns camera-to-world poses for every frame instead.
 16. **Monocular SLAM has no metric scale.** Use Sim(3) alignment or scale-free metrics (drift / path length).
 17. **Don't judge drift from shape alone.** The ISEC 4th-floor corridor is genuinely curved; mono and stereo agree on it.

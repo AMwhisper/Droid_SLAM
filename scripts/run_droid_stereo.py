@@ -5,10 +5,14 @@ evaluation_scripts/test_euroc.py. DROID-SLAM's stereo mode assumes a fixed inter
 baseline (0.1 in the reference code; verify with --droid_baseline), so the stereo
 trajectory is rescaled by true_baseline / droid_baseline to get meters.
 
-Output: a TUM trajectory (timestamp tx ty tz qx qy qz qw, camera-to-world, every frame).
+Output: a TUM trajectory (timestamp tx ty tz qx qy qz qw, camera-to-world, every frame), plus
+<out without extension>.args.json recording every parameter, the command line, the keyframe count,
+and the git commit, so each result can be traced back to its exact settings.
 """
 import sys                                        # Extend the import path to reach DROID-SLAM
-import json                                       # Read the baseline written by extract_stereo.py
+import json                                       # Read the baseline written by extract_stereo.py; write the run record
+import subprocess                                 # Ask git for the current commit
+from datetime import datetime                     # Time stamp of the run record
 import argparse                                   # Parse command-line options
 from pathlib import Path                          # Handle file paths
 import numpy as np                                # Array math and saving the trajectory
@@ -17,7 +21,7 @@ import torch.nn.functional as F                   # Image resizing
 import cv2                                        # Image loading
 from tqdm import tqdm                             # Progress bar
 
-parser = argparse.ArgumentParser(description="DROID-SLAM stereo/mono runner for NU data")    # Create the argument parser
+parser = argparse.ArgumentParser(description="DROID-SLAM stereo/mono runner for NU data", allow_abbrev=False)    # Create the argument parser; no prefix matching
 parser.add_argument("--data_dir", required=True)  # Output folder of extract_stereo.py
 parser.add_argument("--out", required=True)       # Path of the TUM trajectory file to write
 parser.add_argument("--droid_dir", default="DROID-SLAM")    # Path to the cloned DROID-SLAM repo
@@ -78,7 +82,7 @@ def save_reconstruction(droid, save_path):        # Same format as DROID-SLAM's 
     video = droid.video2 if hasattr(droid, "video2") else droid.video    # Asynchronous mode keeps the backend copy in video2
     n = video.counter.value                       # Number of keyframes actually used
     torch.save({                                  # Keyframe data; in stereo mode images and depths are the LEFT camera only
-        "tstamps": video.tstamp[:n].cpu(),        # Keyframe indices in the strided stream
+        "tstamps": video.tstamp[:n].cpu(),        # Keyframe indices in ORIGINAL frame units (image_stream yields stride * t)
         "images": video.images[:n].cpu(),         # (n, 3, H, W) uint8 BGR, left camera
         "disps": video.disps_up[:n].cpu(),        # (n, H, W) full-resolution inverse depth, internal units
         "poses": video.poses[:n].cpu(),           # (n, 7) world-to-camera, internal units
@@ -112,3 +116,23 @@ if __name__ == "__main__":                        # Required because DROID-SLAM 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)    # Make sure the output folder exists
     np.savetxt(args.out, np.column_stack([ts, traj]), fmt="%.9f")    # TUM format, camera-to-world
     print(f"saved: {args.out}")                   # Report the output file
+
+    def git(*cmd):                                # Run a git command; None if git is unavailable
+        try:                                      # The run record must never crash a finished run
+            return subprocess.run(["git", *cmd], capture_output=True, text=True, check=True).stdout.strip()    # Command output
+        except Exception:                         # Not a repo, or git missing
+            return None                           # Record it as unknown
+    video = droid.video2 if hasattr(droid, "video2") else droid.video    # Same video buffer save_reconstruction uses
+    record = {                                    # Everything needed to reproduce or cite this run
+        "args": {k: v for k, v in vars(args).items()},    # All parameters after defaults and automatic changes (upsample, stereo)
+        "argv": sys.argv,                         # Exact command line
+        "keyframes": int(video.counter.value),    # Number of keyframes after global BA
+        "frames": len(left_files),                # Number of input frames
+        "metric_scale": float(info["baseline_m"] / args.droid_baseline) if args.stereo else None,    # Factor applied to the trajectory
+        "git_commit": git("rev-parse", "HEAD"),   # Code version
+        "git_dirty": bool(git("status", "--porcelain", "--", "scripts")),    # True if scripts/ had uncommitted changes
+        "finished": datetime.now().isoformat(timespec="seconds"),    # When the run ended
+    }
+    record_path = Path(args.out).with_suffix(".args.json")    # e.g. results/nu_c1c3_stereo.args.json
+    record_path.write_text(json.dumps(record, indent=2))    # Human-readable JSON
+    print(f"saved: {record_path}")                # Report the run record
