@@ -5,3 +5,4 @@ DROID-SLAM/
 *.png
 __pycache__/
 *.pyc
+CLAUDE.md

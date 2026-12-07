@@ -32,6 +32,7 @@ parser.add_argument("--image_size", type=int, nargs=2, default=[384, 512])    # 
 parser.add_argument("--droid_baseline", type=float, default=0.1)    # Baseline DROID-SLAM assumes internally for stereo
 parser.add_argument("--reconstruction_path", default=None)  # Optional .pth with keyframe images, depths, poses (DROID-SLAM units, not rescaled)
 parser.add_argument("--disable_vis", action="store_true")    # Run without the visualizer window
+parser.add_argument("--show_images", action="store_true")    # Also show the input frames (left | right) in an OpenCV window while tracking
 parser.add_argument("--buffer", type=int, default=512)       # Max number of keyframes kept on the GPU
 parser.add_argument("--beta", type=float, default=0.3)       # Weight of translation vs rotation in frame distance
 parser.add_argument("--filter_thresh", type=float, default=2.4)    # Motion threshold to accept a new frame
@@ -66,11 +67,18 @@ H, W = args.image_size                            # Network input height and wid
 assert H % 8 == 0 and W % 8 == 0, "image size must be divisible by 8"    # Feature maps are at 1/8 resolution
 
 
-def image_stream(stereo, stride):                 # Yield (index, images, intrinsics) the way DROID-SLAM expects
+def image_stream(stereo, stride, show=False):     # Yield (index, images, intrinsics) the way DROID-SLAM expects
     for t, lp in enumerate(left_files[::stride]): # Walk through the (strided) left images
         imgs = [cv2.imread(str(lp))]              # Left image (BGR)
         if stereo:                                # In stereo mode, add the matching right image
             imgs.append(cv2.imread(str(data / "right" / lp.name)))    # Same file name as the left image
+        if show:                                  # Display the frames being fed to DROID-SLAM
+            view = np.hstack(imgs)                # Left and right side by side (just left in mono mode)
+            if view.shape[1] > 1440:              # Keep the window a reasonable size
+                k = 1440 / view.shape[1]          # Shrink factor
+                view = cv2.resize(view, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)    # Downscale for display only
+            cv2.imshow("input frames (left | right)", view)    # Same idea as demo.py's image window
+            cv2.waitKey(1)                        # Let OpenCV draw the window
         images = torch.from_numpy(np.stack(imgs, 0))    # Shape (num_cams, H0, W0, 3)
         images = images.permute(0, 3, 1, 2).to("cuda:0", dtype=torch.float32)    # Shape (num_cams, 3, H0, W0) on the GPU
         images = F.interpolate(images, (H, W), mode="bilinear", align_corners=False)    # Resize to the network size
@@ -97,9 +105,11 @@ if __name__ == "__main__":                        # Required because DROID-SLAM 
     print(f"mode: {'stereo' if args.stereo else 'mono'}, frames: {len(left_files)}, stride: {args.stride}")    # Report the run setup
     droid = Droid(args)                           # Build the SLAM system and load weights
 
-    for t, images, intr in tqdm(image_stream(args.stereo, args.stride)):    # Track the strided stream
+    for t, images, intr in tqdm(image_stream(args.stereo, args.stride, show=args.show_images)):    # Track the strided stream
         droid.track(t, images, intrinsics=intr)   # Frontend tracking + local BA
 
+    if args.show_images:                          # Tracking is done; close the image window
+        cv2.destroyAllWindows()                   # Free the OpenCV window
     traj = droid.terminate(image_stream(stereo=False, stride=1))    # Global BA, then poses for every frame (left camera)
     traj = np.asarray(traj, dtype=np.float64)     # Shape (N, 7): tx ty tz qx qy qz qw, camera-to-world
     if args.reconstruction_path:                  # Save keyframes after global BA for point cloud / mesh export

@@ -138,7 +138,7 @@ final_project/
 ├── results/                       # Trajectories, reconstructions, meshes, plots, logs, videos (NOT tracked)
 ├── .gitignore
 ├── README.md
-└── CLAUDE.md                      # Guide for Claude Code users on the team
+└── CLAUDE.md                      # Local guide for Claude Code (NOT tracked; each user keeps their own)
 ```
 
 ---
@@ -300,7 +300,7 @@ python scripts/run_droid_stereo.py --data_dir data/isec_4th_floor_stereo_c1c3 \
 
 These three runs predate automatic run records, so their parameters were reconstructed and checked against the files: the script was last changed before all three runs (defaults unchanged); the keyframe counts are 92 / 161 / 289; and the stride is visible in the saved `tstamps` (dense has odd frame indices and a minimum gap of 1, the other two only even indices). `--keyframe_thresh`, `--filter_thresh`, and `--buffer` cannot be checked from the files (only `--buffer` ≥ 289 is certain).
 
-Every run now writes `<out>.args.json` next to the trajectory (e.g. `results/nu_c1c3_stereo_dense.args.json`) with all parameters, the command line, the keyframe count, the metric scale, and the git commit. Cite these files rather than shell history.
+Every run now writes `<out>.args.json` next to the trajectory (e.g. `results/nu_c1c3_stereo_dense.args.json`) with all parameters, the command line, the keyframe count, the metric scale, and the git commit. Cite these files rather than shell history. Add `--show_images` to watch the input frames (left | right) in an OpenCV window while tracking.
 
 ### 7. Point clouds and meshes (env: `droid`)
 
